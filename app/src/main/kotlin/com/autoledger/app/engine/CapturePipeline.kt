@@ -217,6 +217,7 @@ class CapturePipeline(
             "微信商户", "微信收款", "微信退款", "微信内部转账",
             "支付宝商户", "支付宝收款", "支付宝退款", "支付宝内部转账",
             "云闪付商户", "云闪付入账", "云闪付退款", "云闪付还款/转账",
+            "收钱码收款", "收钱码付款", "二维码收款", "扫码付款", "个人收款",
         )
 
         fun pickRicherMerchant(existing: String, incoming: String, platform: PaymentPlatform): String {

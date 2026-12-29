@@ -504,4 +504,75 @@ class ParserAndClassifierTest {
         assertEquals(22, refTime.hour)
         assertEquals(50, refTime.minute)
     }
+
+    @Test
+    fun accountMatcherCreatesDistinctAccountForDifferentLast4OfSameBank() {
+        val existing = listOf(
+            AccountEntity(
+                id = 10,
+                name = "招商银行(2158)",
+                platform = PaymentPlatform.ALIPAY,
+                cardLast4 = "2158",
+                aliases = "招商银行,2158,尾号2158",
+                isSystem = false,
+            ),
+        )
+        val match = AccountMatcher.match("招商银行储蓄卡(8056)", PaymentPlatform.ALIPAY, existing)
+        assertTrue(match is AccountMatchResult.CreateNew)
+        val created = (match as AccountMatchResult.CreateNew).suggestedAccount
+        assertEquals("招商银行(8056)", created.name)
+        assertEquals("8056", created.cardLast4)
+        assertTrue(!created.aliases.split(",").contains("招商银行"))
+    }
+
+    @Test
+    fun alipayQrCodeDetailKeepsRealMerchantAndIgnoresMessagesScreen() {
+        val detailEvent = RawCaptureEvent(
+            platform = PaymentPlatform.ALIPAY,
+            channel = CaptureChannel.ACCESSIBILITY,
+            packageName = "com.eg.android.AlipayGphone",
+            texts = listOf(
+                "老五",
+                "-18.00",
+                "交易成功",
+                "支付时间",
+                "2026-12-29 11:51:32",
+                "付款方式",
+                "招商银行储蓄卡(8056)",
+                "商品说明",
+                "收钱码收款",
+                "收款方全称",
+                "**权(个人)",
+            ),
+        )
+        val parsed = alipayParser.parse(detailEvent)
+        assertNotNull(parsed)
+        assertEquals("老五", parsed!!.merchant)
+        assertEquals("招商银行储蓄卡(8056)", parsed.rawPaymentMethod)
+        assertEquals(1800L, parsed.amountCents)
+        assertEquals("老五", CapturePipeline.pickRicherMerchant("老五", "收钱码收款", PaymentPlatform.ALIPAY))
+
+        val messagesTabEvent = RawCaptureEvent(
+            platform = PaymentPlatform.ALIPAY,
+            channel = CaptureChannel.ACCESSIBILITY,
+            packageName = "com.eg.android.AlipayGphone",
+            texts = listOf(
+                "消息(2)", "清除", "搜索", "通讯录", "全部会话", "通知消息",
+                "上午 11:51", "老五 | 付款成功￥18.00",
+            ),
+        )
+        assertNull(alipayParser.parse(messagesTabEvent))
+
+        val homeScreenEvent = RawCaptureEvent(
+            platform = PaymentPlatform.ALIPAY,
+            channel = CaptureChannel.ACCESSIBILITY,
+            packageName = "com.eg.android.AlipayGphone",
+            texts = listOf(
+                "北京", "扫一扫", "收付款", "出行", "卡包",
+                "消息盒子 老五 付款成功￥18.00 1分钟前",
+                "最近消息", "老五", "付款成功￥18.00",
+            ),
+        )
+        assertNull(alipayParser.parse(homeScreenEvent))
+    }
 }

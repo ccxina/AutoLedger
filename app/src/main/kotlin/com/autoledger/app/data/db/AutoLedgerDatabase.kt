@@ -10,6 +10,9 @@ import com.autoledger.app.data.model.CaptureChannel
 import com.autoledger.app.data.model.PaymentPlatform
 import com.autoledger.app.data.model.RuleMatchType
 import com.autoledger.app.data.model.TransactionType
+import com.autoledger.app.engine.AccountMatchResult
+import com.autoledger.app.engine.AccountMatcher
+import com.autoledger.app.engine.ParserCommon
 
 class LedgerTypeConverters {
     @TypeConverter fun fromTransactionType(v: TransactionType): String = v.name
@@ -137,6 +140,57 @@ object LedgerSeedData {
                 }
             }
             ruleDao.insertAllIgnore(rules)
+        }
+
+        repairMismatchedBankCardAccounts(db)
+    }
+
+    /**
+     * Repairs historical bank-card accounts that previously matched a different card's last-4
+     * due to generic bank-name aliases (e.g. 招商银行(8056) wrongly linked to 招商银行(2158)).
+     */
+    private suspend fun repairMismatchedBankCardAccounts(db: AutoLedgerDatabase) {
+        val accDao = db.accountDao()
+        val txDao = db.transactionDao()
+
+        val accounts = accDao.getAll().toMutableList()
+        var accountsMutated = false
+        for (i in accounts.indices) {
+            val acc = accounts[i]
+            if (!acc.isSystem && !acc.cardLast4.isNullOrBlank()) {
+                val cleanedAliases = AccountMatcher.stripGenericBankAliases(acc.aliases)
+                if (cleanedAliases != acc.aliases) {
+                    val updated = acc.copy(aliases = cleanedAliases)
+                    accDao.update(updated)
+                    accounts[i] = updated
+                    accountsMutated = true
+                }
+            }
+        }
+        val accountMap = (if (accountsMutated) accDao.getAll() else accounts).associateBy { it.id }.toMutableMap()
+        val allAccounts = accountMap.values.toMutableList()
+
+        val txs = txDao.getAll()
+        for (tx in txs) {
+            val raw = tx.rawPaymentMethod.trim()
+            if (raw.isEmpty()) continue
+            val txLast4 = ParserCommon.CARD_LAST4_REGEX.find(raw)?.groupValues?.getOrNull(1) ?: continue
+            val currentAcc = accountMap[tx.accountId]
+            if (currentAcc?.cardLast4 == txLast4) continue
+
+            val newAccId = when (val res = AccountMatcher.match(raw, tx.platform, allAccounts)) {
+                is AccountMatchResult.Existing -> res.account.id
+                is AccountMatchResult.CreateNew -> {
+                    val insertedId = accDao.insert(res.suggestedAccount)
+                    val created = res.suggestedAccount.copy(id = insertedId)
+                    allAccounts.add(created)
+                    accountMap[insertedId] = created
+                    insertedId
+                }
+            }
+            if (newAccId != tx.accountId) {
+                txDao.update(tx.copy(accountId = newAccId))
+            }
         }
     }
 }

@@ -43,7 +43,12 @@ class AlipayParser : PlatformParser {
                     hasBillListBottomBar
                 )
             )
-        if (isBillListScreen) return null
+        val isHomeOrMessagesScreen = !hasBillDetailAnchor && (
+            listOf("全部会话", "通知消息", "消息盒子", "最近消息").any { joined.contains(it) } ||
+                (texts.contains("扫一扫") && texts.contains("收付款")) ||
+                (texts.contains("通讯录") && texts.any { it.startsWith("消息(") || it == "消息" })
+            )
+        if (isBillListScreen || isHomeOrMessagesScreen) return null
 
         val signedAmount = AmountParser.extractSignedAmount(texts, allowStandaloneDecimal = true) ?: return null
 
@@ -66,10 +71,7 @@ class AlipayParser : PlatformParser {
         val rawPaymentMethod = ParserCommon.findValueAfterLabel(texts, listOf("付款方式", "支付方式", "扣款方式"))
             ?: extractAlipayMethod(texts)
 
-        val labeledMerchant = ParserCommon.findValueAfterLabel(
-            texts,
-            listOf("商品说明", "收款方", "商户全称", "收款方全称", "付款给", "交易对象", "退款方"),
-        )
+        val labeledMerchant = findSpecificAlipayMerchant(texts)
         val merchant = ParserCommon.cleanMerchant(
             labeledMerchant ?: guessAlipayMerchant(texts, rawPaymentMethod),
             fallback = when (type) {
@@ -183,7 +185,21 @@ class AlipayParser : PlatformParser {
         }
     }
 
+    private fun findSpecificAlipayMerchant(texts: List<String>): String? {
+        val labels = listOf("商品说明", "收款方", "商户全称", "收款方全称", "付款给", "交易对象", "退款方")
+        for (label in labels) {
+            val value = ParserCommon.findValueAfterLabel(texts, listOf(label))?.trim() ?: continue
+            if (value in GENERIC_ALIPAY_DESCRIPTIONS) continue
+            if (value.startsWith("*") || value.contains("**")) continue
+            return value
+        }
+        return null
+    }
+
     companion object {
+        private val GENERIC_ALIPAY_DESCRIPTIONS = setOf(
+            "收钱码收款", "收钱码付款", "二维码收款", "扫码付款", "个人收款", "消费", "转账",
+        )
         private val BILL_DETAIL_LABELS = listOf(
             "订单号", "交易单号", "商户订单号", "创建时间", "支付时间", "付款方式", "商品说明",
         )

@@ -106,24 +106,15 @@ object AccountMatcher {
         val raw = rawPaymentMethod.trim()
         val last4 = ParserCommon.CARD_LAST4_REGEX.find(raw)?.groupValues?.getOrNull(1)
 
-        // 1. Match by card last 4 digits first
+        // 1. When a specific bank card last-4 is present, NEVER fall back to another card with a different last-4
         if (last4 != null) {
             accounts.firstOrNull { it.cardLast4 == last4 }?.let {
                 return AccountMatchResult.Existing(it)
             }
-        }
-
-        // 2. Match by exact name or aliases
-        if (raw.isNotEmpty()) {
-            val lower = raw.lowercase()
-            accounts.firstOrNull { acc ->
-                lower.contains(acc.name.lowercase()) ||
-                    acc.aliases.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.any { lower.contains(it) }
-            }?.let { return AccountMatchResult.Existing(it) }
-        }
-
-        // 3. Auto-create a bank card account when we saw a real card last4
-        if (last4 != null) {
+            // Fallback for manually created accounts where user put last-4 in the name without filling cardLast4
+            accounts.firstOrNull { it.cardLast4 == null && it.name.contains(last4) }?.let {
+                return AccountMatchResult.Existing(it)
+            }
             val bankName = BANK_SHORT_NAMES.firstOrNull { raw.contains(it) }
                 ?: Regex("""([\u4e00-\u9fa5]{2,6}银行)""").find(raw)?.value
                 ?: "银行卡"
@@ -133,14 +124,23 @@ object AccountMatcher {
                     name = cleanName,
                     platform = platform,
                     cardLast4 = last4,
-                    aliases = "$bankName,$last4,尾号$last4",
+                    aliases = "$last4,尾号$last4",
                     sortOrder = 20,
                     isSystem = false,
                 ),
             )
         }
 
-        // 4. Platform default account
+        // 2. Match by exact name or aliases when no card last-4 is present
+        if (raw.isNotEmpty()) {
+            val lower = raw.lowercase()
+            accounts.firstOrNull { acc ->
+                lower.contains(acc.name.lowercase()) ||
+                    acc.aliases.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.any { lower.contains(it) }
+            }?.let { return AccountMatchResult.Existing(it) }
+        }
+
+        // 3. Platform default account
         val defaultName = when (platform) {
             PaymentPlatform.WECHAT -> "微信零钱"
             PaymentPlatform.ALIPAY -> "支付宝余额"
@@ -152,4 +152,10 @@ object AccountMatcher {
             ?: accounts.first()
         return AccountMatchResult.Existing(fallback)
     }
+
+    internal fun stripGenericBankAliases(aliases: String): String =
+        aliases.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it !in BANK_SHORT_NAMES && it != "银行卡" }
+            .joinToString(",")
 }
