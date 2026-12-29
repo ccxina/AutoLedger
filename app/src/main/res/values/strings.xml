@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">轻松记</string>
+    <string name="accessibility_service_label">轻松记 自动记账服务</string>
+    <string name="accessibility_service_description">仅监听微信、支付宝、云闪付的支付完成与账单结果页面，自动离线记录收支，不读取密码页与聊天隐私，且不申请网络权限。</string>
+    <string name="notification_listener_label">轻松记 动账通知监听</string>
+</resources>
